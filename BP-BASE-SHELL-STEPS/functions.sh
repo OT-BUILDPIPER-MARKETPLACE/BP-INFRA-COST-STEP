@@ -23,31 +23,33 @@ generateOutput() {
 }
 
 init_file() {
+  if [[ -z "$EXECUTION_TASK_ID" || -z "$ACTIVITY_SUB_TASK_CODE" ]]; then
+    echo "[EVENTS] Missing EXECUTION_TASK_ID or ACTIVITY_SUB_TASK_CODE" >&2
+    return 1
+  fi
+
   EXECUTION_DIR="/bp/execution_dir"
   OUTPUT_DIR="${EXECUTION_DIR}/${EXECUTION_TASK_ID}"
-  STEP_NAME="$ACTIVITY_SUB_TASK_CODE"
+  # BuildPiper panel reads "<sub_task_code.lower()>_output.json" from the
+  # <global_task_id> workspace dir, so only lowercase the code (keep hyphens).
+  STEP_NAME=$(echo "$ACTIVITY_SUB_TASK_CODE" | tr '[:upper:]' '[:lower:]')
   FILE="${OUTPUT_DIR}/${STEP_NAME}_output.json"
 
-  mkdir -p "$OUTPUT_DIR"
+  mkdir -p "$OUTPUT_DIR" || return 1
 
-  if [ ! -f "$FILE" ]; then
-    echo '{ "events": {} }' > "$FILE"
+  if [ ! -s "$FILE" ]; then
+    echo '{ "events": {}, "events_keys": [] }' > "$FILE"
   fi
 }
 
 add_event() {
-    EXECUTION_DIR="/bp/execution_dir"
-    OUTPUT_DIR="${EXECUTION_DIR}/${EXECUTION_TASK_ID}"
-    STEP_NAME="$ACTIVITY_SUB_TASK_CODE"
-    FILE="${OUTPUT_DIR}/${STEP_NAME}_output.json"
-  EVENT_NAME="$1"
-  STATUS="$2"
-  REASON="$3"
-  MESSAGE="$4"
+  local EXECUTION_DIR OUTPUT_DIR STEP_NAME FILE
+  local EVENT_NAME="$1" STATUS="$2" REASON="$3" MESSAGE="$4"
 
-  init_file
+  init_file || return 1
 
-  jq --arg event "$EVENT_NAME" \
+  # The BuildPiper log panel iterates events_keys in execution order.
+  if jq -e --arg event "$EVENT_NAME" \
      --arg status "$STATUS" \
      --arg reason "$REASON" \
      --arg message "$MESSAGE" \
@@ -55,7 +57,12 @@ add_event() {
         status: $status,
         reason: $reason,
         message: $message
-     }' "$FILE" > "${FILE}.tmp" && mv "${FILE}.tmp" "$FILE"
+     } | .events_keys = (.events | keys_unsorted)' "$FILE" > "${FILE}.tmp" && mv "${FILE}.tmp" "$FILE"; then
+    echo "[EVENTS] $EVENT_NAME ($STATUS) written to $FILE"
+  else
+    echo "[EVENTS] Failed to write $EVENT_NAME to $FILE" >&2
+    return 1
+  fi
 }
 
 # function getComponentName() {
